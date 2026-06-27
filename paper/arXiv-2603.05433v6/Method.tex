@@ -1,0 +1,87 @@
+\section{Method}
+\label{sec:method}
+% ============================================================
+
+\subsection{Problem Formulation}
+\label{sec:formulation}
+
+Consider a reasoning model $\pi_\theta$ that, given input $x$, generates a reasoning trace $r$ followed by an answer $a$, producing output $y = (r, a)$. The reasoning trace typically appears within \texttt{<think>}$\ldots$\texttt{</think>} delimiters. We aim to learn parameters $\theta^*$ such that the model produces shorter reasoning traces while maintaining accuracy.
+
+Let $c$ denote a conciseness instruction. The student receives the original DAPO-17K math prompt, while the teacher receives the same prompt prefixed with a conciseness instruction. We denote them by $\pi_\theta(\cdot \mid x)$ and $\pi_\theta(\cdot \mid x, c)$; full templates are provided in Appendix~\ref{app:prompts}.
+
+\subsection{Training Objective}
+\label{sec:objective}
+
+\method minimizes the per-token reverse KL divergence between the student and a stop-gradient teacher on student-generated rollouts:
+\begin{equation}
+\label{eq:loss}
+    \Lcal(\theta) = \EE_{x \sim \D, \; y \sim \pi_\theta(\cdot \mid x)} \left[ \sum_{t=1}^{|y|} D_{\KL} \Big( \pi_\theta(\cdot \mid x, y_{<t}) \;\Big\|\; \pi_{\bar{\theta}}(\cdot \mid x, c, y_{<t}) \Big) \right],
+\end{equation}
+where $\bar{\theta}$ denotes the teacher weights, which are periodically synchronized with the student (Section~\ref{sec:teacher}), and no gradients flow through the teacher's forward pass. The expectation over $y \sim \pi_\theta(\cdot \mid x)$ makes training \emph{on-policy}: the student is optimized on its own generation distribution, which prevents the distribution shift inherent in off-policy SFT.
+
+% \paragraph{Why reverse KL?} The choice of divergence is not arbitrary. Reverse KL ($D_\KL(q \| p)$) is \emph{mode-seeking}: it punishes the student for saying things the teacher would never say, but forgives the student for staying silent where the teacher might speak. This asymmetry is exactly what we want. Verbose tokens---restating the problem, unnecessary ``Let me verify\ldots'' asides---get penalized because the concise teacher avoids them. But essential reasoning steps are preserved because the teacher uses them too. Forward KL would do the opposite: forcing the student to cover everything the teacher says, including rare long-form reasoning, blunting the compression effect.
+
+\paragraph{Why reverse KL?}
+The divergence direction matters because teacher refreshes make training iterative rather than one-shot. Reverse KL ($D_\KL(\pi_\theta \| \pi_{\bar\theta})$) weights updates by the student's own distribution, so the model only changes in regions it already visits, which stabilizes periodic teacher refreshes. Forward KL instead weights updates by the teacher distribution and empirically overreacts to refreshes, causing aggressive over-compression and accuracy collapse on hard benchmarks (Appendix~\ref{app:kl_direction}).
+
+
+\subsection{Teacher Parameterization}
+\label{sec:teacher}
+
+A natural baseline is a \emph{fully frozen} teacher ($\bar{\theta} = \theta_0$) as in \citet{zhao2026self}. While simple and stable, the frozen teacher becomes an increasingly weak compression target as the student improves: once the student has internalized the initial conciseness signal, no further compression is possible because the reference distribution no longer leads the student.
+
+To address this, we adopt a \emph{periodic teacher update} strategy. The teacher weights are synchronized with the current student weights every $M$ training steps:
+\begin{equation}
+\label{eq:teacher_update}
+    \bar{\theta} \leftarrow \theta \quad \text{every } M \text{ steps}.
+\end{equation}
+Each refresh creates a new, stronger compression target: the updated teacher, when conditioned on the conciseness instruction $c$, produces traces that are more concise than the previous teacher's (since the student, now serving as the new teacher, has already learned to compress). This \emph{progressive compression} effect pushes the student to continuously shorten its reasoning over the course of training, beyond what a single frozen reference can achieve.
+
+\paragraph{Difficulty-adaptive compression.}
+\label{sec:difficulty}
+Compression adapts naturally to problem difficulty: for easy problems, the concise teacher produces much shorter traces, creating strong KL signal; for hard problems, even the teacher needs extensive reasoning, yielding weak signal. We formalize this in Proposition~\ref{prop:difficulty} and verify it empirically in Section~\ref{sec:difficulty_analysis}.
+
+\subsection{Training Algorithm}
+\label{sec:algorithm}
+
+The complete \method training procedure is given in Algorithm~\ref{alg:crisp}.
+
+\begin{algorithm}[t]
+\caption{\method: On-Policy Self-Distillation for Concise Reasoning}
+\label{alg:crisp}
+\KwIn{Model $\pi_\theta$, dataset $\D = \{x_i\}$, conciseness instruction $c$, learning rate $\eta$, teacher update interval $M$}
+\KwOut{Compressed reasoning model $\pi_{\theta^*}$}
+Initialize teacher: $\bar{\theta} \leftarrow \theta_0$\;
+\For{each training step $k = 1, 2, \ldots$}{
+    \If{$k \bmod M = 0$}{
+        Update teacher: $\bar{\theta} \leftarrow \theta$ \tcp*{periodic refresh}
+    }
+    Sample batch $\{x_1, \ldots, x_B\} \sim \D$\;
+    \For{each $x_i$ in batch}{
+        Generate student rollout: $y_i \sim \pi_\theta(\cdot \mid x_i)$\; \label{line:rollout}
+        \For{each token position $t = 1, \ldots, |y_i|$}{
+            Compute student logits: $q_t \leftarrow \pi_\theta(\cdot \mid x_i, y_{i,<t})$\;
+            Compute teacher logits: $p_t \leftarrow \pi_{\bar{\theta}}(\cdot \mid x_i, c, y_{i,<t})$ \tcp*{no grad}
+            Compute $D_\KL(q_t \| p_t)$\;
+        }
+        $\Lcal_i \leftarrow \sum_{t} D_\KL(q_t \| p_t)$\;
+    }
+    Update student: $\theta \leftarrow \theta - \eta \nabla_\theta \frac{1}{B}\sum_i \Lcal_i$\;\tcp*{normalized by $|y_i|$ in practice}
+}
+\Return $\pi_{\theta^*}$\;
+\end{algorithm}
+
+\paragraph{Computational cost and simplicity.} The pipeline requires only standard supervised training infrastructure---no reward models, no value functions, no multi-rollout sampling. Each step requires two forward passes per rollout token (student with gradient, teacher without), and the periodic refresh is a simple weight copy. This yields substantial efficiency gains over RL methods, which require multiple rollouts per prompt, reward model inference, and complex optimization (e.g., PPO clipping, GAE).
+
+% \subsection{Why Compression Adapts to Difficulty}
+
+% \begin{proposition}[Natural difficulty adaptation]
+% \label{prop:difficulty}
+% Let $\ell(x)$ and $\ell_c(x)$ denote the expected response lengths of the base and conciseness-conditioned teacher for problem $x$, respectively. Let $\Delta(x) = \ell(x) - \ell_c(x)$ be the compression gap, and let $d(x) \in [0,1]$ be the problem difficulty (fraction of rollouts that fail to solve $x$). Then, under the assumption that the teacher preserves essential reasoning steps, $\Delta(x)$ is monotonically non-increasing in $d(x)$: harder problems receive less compression.
+% \end{proposition}
+
+% \begin{proof}[Proof sketch]
+% Partition the tokens in a response into \emph{essential} tokens $E(x)$ (those required for a correct solution) and \emph{compressible} tokens $C(x) = \ell(x) - E(x)$. The conciseness instruction primarily removes compressible tokens, so $\ell_c(x) \approx E(x)$ and $\Delta(x) \approx C(x)$. As difficulty increases, a larger fraction of the base model's tokens are essential: $E(x)/\ell(x)$ is non-decreasing in $d(x)$, since hard problems require more reasoning steps that cannot be eliminated without losing correctness. Meanwhile, $\ell(x)$ is bounded by the model's maximum generation length. Therefore $C(x) = \ell(x) - E(x)$ is non-increasing in $d(x)$, and so is $\Delta(x)$.
+% \end{proof}
+
+% We verify this empirically in Section~\ref{sec:difficulty_analysis}: on MATH-500 (easiest), compression reaches 32--34\%, while on AIME 2025 (hardest) it drops to 6--9\%.

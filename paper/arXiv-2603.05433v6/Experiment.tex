@@ -1,0 +1,253 @@
+\section{Experiments}
+\label{sec:experiments}
+% ============================================================
+\subsection{Experimental Setting}
+\label{sec:setup}
+
+\paragraph{Models and data.} We evaluate \method on Qwen3-8B and Qwen3-14B~\citep{qwen2025qwen3}, training on ${\sim}$13,600 competition-level math problems from DAPO-Math-17k~\citep{yu2025dapo} \emph{without ground-truth answers}; only problem statements are used to generate student rollouts. We train for 1 epoch with learning rate $1 \times 10^{-6}$, global batch size 32, periodic teacher update (interval $M{=}50$; see ablation in Section~\ref{sec:ablation_M}), and $8\times$ H200 GPUs. Although nominally a full epoch, the algorithm converges quickly at around ${\sim}$100 steps. Each prompt generates a single student rollout (temperature 1.0) with a maximum response length of 8,192 tokens. Because \method optimizes a per-token KL objective rather than an outcome-based reward, partial rollouts already provide a useful training signal, unlike RL methods that require complete responses~\citep{chen2025distilling}. Full training and infrastructure details are in Appendix~\ref{app:implementation}.
+
+\paragraph{Benchmarks.} We evaluate on three mathematical reasoning benchmarks spanning a wide difficulty range: MATH-500~\citep{hendrycks2021math} (500 problems, base accuracy 70--78\%), AIME 2024 (30 problems, 66--73\%), and AIME 2025 (30 problems, 63--67\%).\footnote{All benchmarks are evaluated using the math answer grading utility from veRL~\citep{sheng2024hybridflow}: \url{https://github.com/verl-project/verl/blob/main/verl/utils/reward_score/math_dapo.py}.} We define a \emph{token budget} as the maximum response length allowed during inference, a practical lever for controlling serving cost. We report results under two budgets: 8,192 tokens, representative of efficient serving constraints, and 30,000 tokens, which effectively eliminates truncation and enables fairer accuracy comparison.
+
+
+%-----------------------------------------------------------
+\subsection{Self-Distillation Simultaneously Compresses and Improves Reasoning}
+\label{sec:main_results}
+%-----------------------------------------------------------
+
+\begin{table}[t]
+\centering
+\caption{\textbf{Self-distillation compresses reasoning traces while improving accuracy without forgetting (token budget = 30K).} Results on Qwen3-8B and Qwen3-14B with a 30,000-token budget to eliminate truncation effects. Accuracy (Acc, mean over 8 samples per problem, \%), average reasoning token length (Len), and token reduction relative to the base model (Red., \%). ``Concise prompt'' uses the conciseness instruction at inference only (no training); \method trains with periodic teacher update ($M{=}50$). The rightmost column reports MMLU~\citep{hendrycks2021mmlu} accuracy to verify that general capabilities are preserved. Results under the efficient-serving budget (8,192 tokens) are in Table~\ref{tab:main_8k} (Appendix~\ref{app:results_8k}).}
+\label{tab:main}
+\small
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{@{}l ccc ccc ccc c@{}}
+\toprule
+& \multicolumn{3}{c}{\textbf{MATH-500}} & \multicolumn{3}{c}{\textbf{AIME 2024}} & \multicolumn{3}{c}{\textbf{AIME 2025}} & \textbf{MMLU} \\
+\cmidrule(lr){2-4} \cmidrule(lr){5-7} \cmidrule(lr){8-10} \cmidrule(lr){11-11}
+\textbf{Method} & Acc & Len & Red. & Acc & Len & Red. & Acc & Len & Red. & Acc \\
+\midrule
+\multicolumn{11}{l}{\textit{Qwen3-8B}} \\
+Base Model & 77.7 & 4,661 & --- & \textbf{72.5} & 14,170 & --- & \textbf{62.5} & 16,682 & --- & 73.2 \\
+Concise prompt & 80.9 & 2,941 & 36.9\% & 67.5 & 11,589 & 18.2\% & 56.3 & 14,347 & 14.0\% & --- \\
+\method & \textbf{86.6} & 1,921 & \textbf{58.8\%} & 69.6 & 9,152 & \textbf{35.4\%} & 57.1 & 10,726 & \textbf{35.7\%} & 73.3 \\
+\midrule
+\multicolumn{11}{l}{\textit{Qwen3-14B}} \\
+Base Model & 70.0 & 3,872 & --- & 65.8 & 12,844 & --- & \textbf{67.1} & 15,642 & --- & 76.9 \\
+Concise prompt & 83.8 & 2,426 & 37.3\% & 68.3 & 9,866 & 23.2\% & 58.3 & 12,831 & 18.0\% & --- \\
+\method & \textbf{86.1} & 1,686 & \textbf{56.5\%} & \textbf{76.3} & 7,577 & \textbf{41.0\%} & 61.7 & 10,137 & \textbf{35.2\%} & 76.9 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Table~\ref{tab:main} presents our main results under the 30,000-token budget, which eliminates response truncation for a fair accuracy comparison.\footnote{MMLU is evaluated using the Language Model Evaluation Harness~\citep{eval-harness}: \url{https://github.com/EleutherAI/lm-evaluation-harness}.}
+
+\begin{finding}
+\textbf{Finding 1: Less is more.} \method simultaneously improves accuracy \emph{and} reduces reasoning length on MATH-500, the opposite of the trade-off everyone assumes. Both models reach ${\sim}$86\% accuracy (from 77.7\% for 8B and 70.0\% for 14B) while shedding \textbf{57--59\%} of their tokens. On AIME 2024, the 14B model improves substantially ($65.8{\to}76.3$, +10.5pp) with 41\% compression. On the harder AIME 2025, accuracy decreases modestly (${\sim}$5pp) as the model trades some deliberation for efficiency.
+\end{finding}
+
+The concise prompt alone (no training) already improves MATH-500 accuracy while reducing tokens by 14--37\%, confirming that the base model's reasoning contains substantial redundancy; \method amplifies both effects. Crucially, MMLU accuracy is fully preserved (73.2$\to$73.3 for 8B, 76.9$\to$76.9 for 14B), confirming that self-distillation does not degrade general capabilities.
+
+%-----------------------------------------------------------
+\subsection{Compression Naturally Adapts to Problem Difficulty}
+\label{sec:difficulty_analysis}
+%-----------------------------------------------------------
+
+\begin{finding}
+\textbf{Finding 2: Compression naturally adapts to difficulty.} On the easiest benchmark (MATH-500), \method compresses by \textbf{56.5--58.8\%}. On the hardest (AIME 2025), compression drops to \textbf{35.2--35.7\%}, a \textbf{${\sim}1.6\times$ ratio} that emerges automatically from the KL objective (see \S\ref{sec:difficulty}).
+\end{finding}
+
+\paragraph{Larger models gain more from distillation.}
+\label{sec:scaling}
+Qwen3-14B starts from \emph{lower} base accuracy on MATH-500 (70.0\% vs.\ 77.7\% for 8B) yet achieves comparable post-distillation accuracy (86.1\% vs.\ 86.6\%). On AIME 2024, the 14B model \emph{improves} by 10.4 points while the 8B model slightly declines. Larger models follow instructions better, making the concise teacher a stronger signal, and they have more redundancy to shed.
+
+%-----------------------------------------------------------
+\subsection{Self-Distillation Does Not Collapse Model Entropy}
+%-----------------------------------------------------------
+
+\begin{finding}
+\textbf{Finding 3: Self-distillation preserves what RL destroys.} A central concern with reasoning compression is \emph{entropy collapse}: RL methods with length penalties systematically suppress high-entropy ``exploratory'' tokens (``Wait,'' ``Alternatively,'' ``Let me reconsider\ldots'') that are critical for solving hard problems~\citep{wang2025beyond80}. Figure~\ref{fig:entropy} (Appendix~\ref{app:entropy}) shows that \method avoids this entirely---entropy remains stable throughout training. The model learns to \emph{choose} conciseness rather than being forced into it.
+\end{finding}
+
+This follows from mode-seeking reverse KL (\S\ref{sec:objective}): the student is penalized for placing mass where the teacher assigns low probability, but \emph{not} for maintaining mass where the teacher is also uncertain. RL length penalties, by contrast, reward shorter outputs regardless of token informativeness.
+
+%-----------------------------------------------------------
+\subsection{Why Does Compression Improve Accuracy?}
+\label{sec:accuracy_analysis}
+%-----------------------------------------------------------
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figures/sd_accuracy.pdf}
+\caption{\textbf{Student mean accuracy on training data increases during self-distillation.} Qwen3-8B improves from ${\sim}$52\% to ${\sim}$66\% and Qwen3-14B from ${\sim}$46\% to ${\sim}$72\%, despite no correctness reward. The concise teacher's implicit reward reshapes the student's output distribution, concentrating probability mass on direct, correct reasoning paths.}
+\label{fig:sd_accuracy}
+\end{figure}
+
+\begin{finding}
+\textbf{Finding 4: Compression improves accuracy via implicit reward shaping.} The reverse KL objective implicitly rewards concise, correct tokens (Eq.~\ref{eq:implicit_reward}) and concentrates probability mass on the teacher's preferred mode. Training-time accuracy increases monotonically (Figure~\ref{fig:sd_accuracy})---from ${\sim}$52\% to ${\sim}$66\% for Qwen3-8B and ${\sim}$46\% to ${\sim}$72\% for Qwen3-14B---despite receiving no correctness reward.
+\end{finding}
+
+The mode-seeking property of reverse KL (\S\ref{sec:objective}) drives the student toward the teacher's preferred mode~\citep{gu2024minillm, li2025choice}, concentrating probability mass on direct, correct reasoning paths. Since each additional token is a potential point of failure~\citep{chen2024overthink}---an effect we formalize in Proposition~\ref{prop:compounding}---compression simultaneously shortens traces and reduces error accumulation. Figure~\ref{fig:qualitative} in Appendix~\ref{app:qualitative} provides side-by-side comparisons.
+
+Appendix~\ref{app:ablation} shows that qualitative ``be concise'' instructions outperform explicit percentage targets (which compress more but sacrifice accuracy), and that the teacher update interval admits a broad stable regime at $M \in \{40,50,60\}$, while overly frequent updates ($M{=}1$) cause collapse. Appendix~\ref{app:kl_direction} further shows that replacing reverse KL with forward KL introduces progressively deeper regressions after each teacher refresh.
+
+%-----------------------------------------------------------
+\subsection{\method Generalizes Across Model Families}
+\label{sec:llama}
+%-----------------------------------------------------------
+
+To evaluate generalization beyond the Qwen model family, we apply \method to DeepSeek-R1-Distill-Llama-8B, a reasoning model distilled from DeepSeek-R1~\citep{deepseek2025r1} into the Llama-3.1-8B architecture. We use the same training recipe as in Section~\ref{sec:setup}.
+
+\begin{table}[t]
+\centering
+\caption{\textbf{\method on DeepSeek-R1-Distill-Llama-8B compresses reasoning traces while improving accuracy.} Accuracy (Acc, mean over 8 samples per problem, \%), average reasoning token length (Len), and token reduction relative to the base model (Red., \%). \method trains with periodic teacher update ($M{=}50$).}
+\label{tab:deepseek_llama8b}
+\small
+\setlength{\tabcolsep}{5pt}
+\begin{tabular}{@{}l ccc ccc ccc@{}}
+\toprule
+& \multicolumn{3}{c}{\textbf{MATH-500}} & \multicolumn{3}{c}{\textbf{AIME 2024}} & \multicolumn{3}{c}{\textbf{AIME 2025}} \\
+\cmidrule(lr){2-4} \cmidrule(lr){5-7} \cmidrule(lr){8-10}
+\textbf{Method} & Acc & Len & Red. & Acc & Len & Red. & Acc & Len & Red. \\
+\midrule
+\multicolumn{10}{l}{\textit{Distill-Llama-8B}} \\
+Base Model & 61.3 & 3,102 & --- & 37.9 & 11,259 & --- & 27.5 & 11,214 & --- \\
+\method & \textbf{62.7} & 2,104 & \textbf{32.2\%} & \textbf{42.9} & 9,311 & \textbf{17.3\%} & \textbf{32.1} & 9,939 & \textbf{11.4\%} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{finding}
+\textbf{Finding 5: \method generalizes across model families and task domains.} As shown in Table~\ref{tab:deepseek_llama8b}, applying the identical recipe to DeepSeek-R1-Distill-Llama-8B improves accuracy on all three math benchmarks (+1.4 on MATH-500, +5.0 on AIME 2024, +4.6 on AIME 2025) while reducing tokens by 11--32\%. On the non-math DeepPlanning benchmark, compressed Qwen3-14B models reduce agentic response tokens by 42--51\% while preserving travel-planning and shopping-planning quality (Figure~\ref{fig:deepplanning} in Appendix~\ref{app:deepplanning}). These results confirm that \method is not specific to one model family or to mathematical reasoning.
+\end{finding}
+
+\paragraph{Why is compression smaller than on Qwen models?}
+The 32\% token reduction on MATH-500 is notably lower than the 57--59\% achieved by Qwen3-8B/14B. We attribute this to two factors. First, Distill-Llama-8B already produces substantially shorter base responses (3,102 tokens vs.\ 4,661 for Qwen3-8B on MATH-500), leaving less redundancy to remove. Second, the Llama architecture appears less responsive to the qualitative conciseness instruction: because DeepSeek-R1-Distill-Llama-8B was trained on DeepSeek-R1 traces rather than instruction-following data, the gap between its base and concise-prompted distributions is smaller, yielding a weaker distillation signal. Despite these differences, the consistent accuracy gains across all three benchmarks confirm that \method transfers across model families, with compression magnitude naturally adapting to the amount of available redundancy.
+
+% ============================================================
+% \subsection{Qualitative Examples: Wrong-to-Correct Transitions}
+% \label{subsec:wrong_to_correct}
+% % ============================================================
+
+% The following two examples illustrate how \method simultaneously compresses reasoning and corrects errors. In each case, the base model Qwen3-8B produces a verbose, incorrect response, while the \method-trained model produces a concise, correct one (more examples in Appendix \ref{app:qualitative})
+
+% \begin{figure}[h!]
+% \centering
+
+% \textbf{Problem 1:} \emph{Suzanne walks four miles every third day. What is the fewest number of miles she can walk in February?} \quad (Correct answer: 36)
+
+% \vspace{0.5em}
+% \begin{subfigure}[t]{0.49\textwidth}
+% \begin{tcolorbox}[enhanced, colback=gray!5, colframe=gray!50, fonttitle=\bfseries\small, title={Qwen3-8B model (3{,}042 tokens)}, left=4pt, right=4pt, top=2pt, bottom=2pt]
+% \scriptsize
+% {\ttfamily\color{gray!60}<think>}
+
+% \textcolor{gray}{\ldots}I need to find the fewest number of miles she can walk in February\textcolor{gray}{\ldots}
+
+% February has 28 days. She walks every third day.
+
+% \textcolor{blue}{If she starts on day 28, she walks once. If she starts on day 27, she walks once. If she starts on day 26, she walks once\ldots}
+
+% \textcolor{blue}{So the minimum number of walks is 1, leading to 4 miles.}
+
+% \textcolor{blue}{But wait, is that correct? Let me think again\ldots} If she starts on day 25, she walks on day 25 and 28. That's two walks. \textcolor{blue}{Therefore, starting on day 26, 27, or 28, she walks only once\ldots}
+
+% \textcolor{blue}{But the problem says ``every third day''. Does that mean\ldots? [500+ tokens debating interpretation]\ldots}
+
+% \textcolor{blue}{I think the answer is 4.}
+
+% {\ttfamily\color{gray!60}</think>}
+
+% \vspace{1pt}\noindent\textcolor{gray!30}{\rule{\linewidth}{0.3pt}}\vspace{2pt}
+
+% Answer: \textcolor{red}{$\boldsymbol{4}$} \rlap{\;\textcolor{red}{\ding{55}}}
+
+% \vspace{2pt}
+% \textcolor{red}{\scriptsize Misinterprets ``fewest miles'' as choosing an optimal start day for 1 walk, ignoring that ``every third day'' constrains the walking schedule.}
+% \end{tcolorbox}
+% \end{subfigure}
+% \hfill
+% \begin{subfigure}[t]{0.49\textwidth}
+% \begin{tcolorbox}[enhanced, colback=orange!3, colframe=orange!60!black, fonttitle=\bfseries\small, title={\method (1{,}220 tokens, \textbf{60\% reduction})}, left=4pt, right=4pt, top=2pt, bottom=2pt]
+% \scriptsize
+% {\ttfamily\color{gray!60}<think>}
+
+% Suzanne walks four miles every third day. February has 28 or 29 days; to minimize miles, consider 28 days.
+
+% She walks every third day. Starting on day 1: days 1,4,7,\ldots,28 $\Rightarrow$ 10 walks. Starting on day 2: days 2,5,\ldots,26 $\Rightarrow$ 9 walks. Starting on day 3: days 3,6,\ldots,27 $\Rightarrow$ 9 walks.
+
+% Minimum is 9 walks regardless of starting day (also holds for 29-day February).
+
+% $9 \times 4 = 36$ miles.
+
+% {\ttfamily\color{gray!60}</think>}
+
+% \vspace{1pt}\noindent\textcolor{gray!30}{\rule{\linewidth}{0.3pt}}\vspace{2pt}
+
+% Answer: \textcolor{green!50!black}{$\boldsymbol{36}$} \rlap{\;\textcolor{green!50!black}{\checkmark}}
+% \end{tcolorbox}
+% \end{subfigure}
+
+% \vspace{1.5em}
+
+% \textbf{Problem 2:} \emph{A polynomial with integer coefficients is of the form $2x^4 + a_3 x^3 + a_2 x^2 + a_1 x + 1 = 0$. Find the number of different possible rational roots.} \quad (Correct answer: 4)
+
+% \vspace{0.5em}
+% \begin{subfigure}[t]{0.49\textwidth}
+% \begin{tcolorbox}[enhanced, colback=gray!5, colframe=gray!50, fonttitle=\bfseries\small, title={Qwen3-8B model (3{,}520 tokens)}, left=4pt, right=4pt, top=2pt, bottom=2pt]
+% \scriptsize
+% {\ttfamily\color{gray!60}<think>}
+
+% \textcolor{gray}{\ldots}By the Rational Root Theorem, possible roots are $\pm1, \pm1/2$\textcolor{gray}{\ldots}
+
+% \textcolor{blue}{Wait, but does that mean these four are all the possibilities? Let me check\ldots}
+
+% \textcolor{blue}{Can 1 be a root? Let's plug in\ldots [verifies with concrete coefficients]\ldots Yes.}
+
+% \textcolor{blue}{Can $-1$ be a root? Let's plug in\ldots [verifies]\ldots Yes.}
+
+% \textcolor{blue}{Can $1/2$ be a root? Let me compute each term\ldots [30+ lines of algebra]\ldots Yes.}
+
+% \textcolor{blue}{Can $-1/2$ be a root? [30+ lines of algebra]\ldots Yes.}
+
+% \textcolor{blue}{Therefore the answer is 4. But let me think again\ldots [re-derives from scratch]\ldots Yes, 4.}
+
+% {\ttfamily\color{gray!60}</think>}
+
+% \vspace{1pt}\noindent\textcolor{gray!30}{\rule{\linewidth}{0.3pt}}\vspace{2pt}
+
+% \textcolor{blue}{[Full formatted solution repeating all steps from \texttt{<think>} block: Rational Root Theorem statement, factor enumeration, verification of all four candidates\ldots]}
+
+% \textcolor{red}{\texttt{\$\$\textbackslash text\{Answer: \} 4\$\$}}
+
+% \vspace{2pt}
+% \textcolor{red}{\scriptsize Correct reasoning but answer extraction fails due to verbose post-\texttt{</think>} formatting.}
+% \end{tcolorbox}
+% \end{subfigure}
+% \hfill
+% \begin{subfigure}[t]{0.49\textwidth}
+% \begin{tcolorbox}[enhanced, colback=orange!3, colframe=orange!60!black, fonttitle=\bfseries\small, title={\method (390 tokens, \textbf{89\% reduction})}, left=4pt, right=4pt, top=2pt, bottom=2pt]
+% \scriptsize
+% {\ttfamily\color{gray!60}<think>}
+
+% By the Rational Root Theorem, any rational root $p/q$ must have $p \mid 1$ and $q \mid 2$.
+
+% Factors of 1: $\pm1$. Factors of 2: $\pm1, \pm2$.
+
+% Possible roots: $\pm1, \pm1/2$. That gives four possibilities.
+
+% Double-check: constant term is 1, leading coefficient is 2. The fractions reduce to $\pm1, \pm1/2$. Four distinct values.
+
+% {\ttfamily\color{gray!60}</think>}
+
+% \vspace{1pt}\noindent\textcolor{gray!30}{\rule{\linewidth}{0.3pt}}\vspace{2pt}
+
+% Answer: \textcolor{green!50!black}{$\boldsymbol{4}$} \rlap{\;\textcolor{green!50!black}{\checkmark}}
+% \end{tcolorbox}
+% \end{subfigure}
+
+% \caption{ Problem~1 illustrates how excessive deliberation leads to a genuine reasoning error: the base model talks itself into a wrong interpretation. Problem~2 shows a format failure: correct reasoning is buried in 3{,}500 tokens of redundant verification and post-\texttt{</think>} repetition, causing answer extraction to fail. In both cases, compression eliminates the noise that caused the error.}
+% \label{fig:wrong_to_correct}
+% \end{figure}
+
+
+%-----------------------------------------------------------

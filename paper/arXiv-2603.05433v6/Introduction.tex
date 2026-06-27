@@ -1,0 +1,39 @@
+\section{Introduction}
+\label{sec:intro}
+% ============================================================
+
+Modern reasoning models have learned to think before they speak, and they have a lot to say. Systems like OpenAI o1~\citep{jaech2024openai}, Gemini 2.5~\citep{comanici2025gemini}, DeepSeek-R1~\citep{deepseek2025r1}, and Qwen3~\citep{qwen2025qwen3} produce thousands of tokens of internal deliberation before arriving at an answer, exploring blind alleys, second-guessing themselves, and verifying conclusions. This verbosity pays off on hard problems. But it comes at a cost: these models \emph{cannot stop talking}, even when the answer is obvious. Ask them what $2+2$ is, and they may spend 500 tokens considering whether you meant binary arithmetic~\citep{snell2024scaling, muennighoff2025s1}. That being said, the computational overhead stem from the "overthinking" does not help on the quality of answers for many problems. 
+
+The community has noticed the limitations. A flurry of reasoning compression methods has emerged (Appendix~\ref{app:survey} surveys some recent approaches), each attacking the problem from a different angle. But every existing paradigm demands a sacrifice: RL methods need ground-truth answers and risk collapsing the model's ability to explore~\citep{aggarwal2025l1, zhang2025dipo, chen2025dler}; SFT methods train on someone else's reasoning and forget their own~\citep{huang2025seer, shenfeld2025sdft}; most treat all problems alike, compressing a trivial sum as aggressively as a competition integral; and prompting tricks vanish the moment you remove the prompt.
+
+We propose \method (\methodfull), a method that sidesteps all of these trade-offs with a single, almost trivial idea: \emph{ask the model to be concise, then teach it to do so without being asked}. The model already knows how to compress; it just needs permission. We give it that permission via a conciseness instruction, then distill this behavior back into the base model. No rewards, no budgets, no oracles. Given a reasoning model $\pi_\theta$, we define:
+\begin{itemize}
+    \item \textbf{Teacher}: $\pi_\theta(\cdot \mid x, c)$, the same model conditioned on a conciseness instruction $c$ (for example: ``Solve concisely, avoid unnecessary steps'').
+    \item \textbf{Student}: $\pi_\theta(\cdot \mid x)$, the same model without the compression instruction.
+\end{itemize}
+Training generates student rollouts and minimizes the per-token reverse KL divergence between student and teacher distributions. This on-policy self-distillation approach requires no ground-truth answers, no reward engineering, and no difficulty estimation. The compression signal emerges naturally from the KL objective, adapting automatically to problem difficulty.
+
+\begin{table}[h]
+\centering
+\caption{\textbf{Comparison of reasoning compression methods.} \method uniquely combines on-policy training, no dependence on ground-truth (GT) answers, difficulty-adaptive compression, and entropy preservation.}
+\label{tab:positioning}
+\small
+\renewcommand{\arraystretch}{1.15}
+\setlength{\tabcolsep}{2pt}
+\begin{tabular}{@{}l c c c c@{}}
+\toprule
+\textbf{Method} & \makecell{\textbf{On-}\\\textbf{policy}} & \makecell{\textbf{No GT}\\\textbf{needed}} & \makecell{\textbf{Difficulty-}\\\textbf{adaptive}} & \makecell{\textbf{Entropy-}\\\textbf{preserving}} \\
+\midrule
+RL + length penalty {\small\citep{aggarwal2025l1,zhang2025dipo}} & \cmark & \xmark & \xmark & \xmark \\
+SFT on compressed CoT {\small\citep{huang2025seer}} & \xmark & \xmark & \xmark & \cmark \\
+OPCD {\small\citep{ye2025opcd}} & \cmark & \xmark & \xmark & \cmark \\
+DLER {\small\citep{chen2025dler}} & \cmark & \xmark & \xmark & \xmark \\
+Prompting / pruning {\small\citep{xu2025chainofdraft}} & --- & \cmark & \xmark & \cmark \\
+\textbf{\method (ours)} & \cmark & \cmark & \cmark & \cmark \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Table~\ref{tab:positioning} contrasts \method with representative methods from each paradigm. \method is the only approach that satisfies all four desiderata.
+
+\paragraph{Summary of results.} On Qwen3-8B and Qwen3-14B, \method achieves \textbf{57--59\% token reduction on MATH-500 while improving accuracy by 9--16 percentage points} (to ${\sim}$86\%). On AIME 2024, the 14B model gains 10 points with 41\% compression. Compression naturally adapts to difficulty (${\sim}1.6\times$ more compression on easy vs.\ hard problems), entropy remains stable throughout training, and general capabilities (MMLU) are fully preserved. Our ablations also show that the default recipe is principled rather than accidental: qualitative ``be concise'' instructions outperform explicit percentage targets, periodic teacher refreshes admit a broad stable regime at $M \in \{40,50,60\}$, and reverse KL is markedly more stable than forward KL for iterative on-policy self-distillation. Beyond math benchmarks, the method generalizes in two important dimensions. \textbf{Cross-model:} applying the same recipe to DeepSeek-R1-Distill-Llama-8B (a different model family) yields accuracy gains of up to 5 points with 17--32\% token reduction, confirming that the approach is not specific to Qwen. \textbf{Cross-task:} the compressed Qwen3-14B model transfers to multi-step agentic planning on DeepPlanning, reducing response length by 42--51\% while preserving planning quality.

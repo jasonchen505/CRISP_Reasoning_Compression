@@ -1,0 +1,7 @@
+\section{Limitations and Future Work}
+\label{sec:limitations}
+% ============================================================
+
+\paragraph{Instruction-following as an enabler.} \method requires reasonably strong instruction-following ability; smaller models may fail to respond reliably to a conciseness instruction, which likely explains why larger models benefit more. Characterizing the minimum capability threshold is an important open question.
+
+\paragraph{Teacher quality characterization.} Our experiments show that the conciseness-conditioned teacher improves accuracy (Table~\ref{tab:main}), and Proposition~\ref{thm:accuracy} provides formal bounds. A finer-grained characterization of when and why conciseness instructions improve versus degrade accuracy across model families would further strengthen understanding of self-distillation dynamics.

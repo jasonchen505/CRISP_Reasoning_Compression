@@ -1,0 +1,15 @@
+\section{Related Work}
+\label{sec:related}
+% ============================================================
+
+\paragraph{Reasoning compression via reinforcement learning.}
+The most direct approach: penalize length in the reward function. L1~\citep{aggarwal2025l1} caps token count during GRPO training. DiPO~\citep{zhang2025dipo} and DIET~\citep{diet2025} estimate difficulty from rollout pass rates and set per-problem length targets. Leash~\citep{chen2025leash} shapes rewards with sigmoid functions; DLER~\citep{chen2025dler} adds curriculum learning. ThinkPrune~\citep{hou2025thinkprune} continuously trains long-thinking LLMs using reinforcement learning (RL) with an additional token-budget constraint while preserving answer correctness. The catch: all of these require ground-truth answers. No correct answer, no reward and no way to know if compression went too far.~\citet{xu2026overconfident} further notes that reinforcement learning can induce overconfidence errors, thereby narrowing the model's reasoning boundary and reducing generation diversity.
+
+\paragraph{Reasoning compression via supervised fine-tuning.}
+Another route: curate short reasoning traces, then train on them. SEER~\citep{huang2025seer} samples many solutions and keeps the shortest correct ones. TokenSkip~\citep{xia2025tokenskip} learns which tokens to skip. DAP/LiteCoT~\citep{he2025dap} distills from stronger models; S3-CoT~\citep{yang2025s3cot} steers activations toward brevity. The problem is distribution shift: the student trains on someone else's reasoning and forgets its own~\citep{shenfeld2025sdft}.
+
+\paragraph{Training-free compression.}
+The lightweight option: change the prompt or the decoder, not the weights. Chain of Draft~\citep{xu2025chainofdraft} asks for minimal drafts instead of full reasoning. TrimR~\citep{wang2025trimr} prunes after the fact. NoWait~\citep{chen2025nowait} and FlowSteer~\citep{flowsteer2025} steer decoding toward conciseness. These methods are easy to deploy but achieve limited compression, and the effect vanishes when you change the prompt.
+
+\paragraph{On-policy self-distillation.}
+The closest relatives of our work use the model as its own teacher. OPSD~\citep{zhao2026self} gives the teacher the ground-truth answer, achieving 4--8$\times$ efficiency over GRPO. SDPO~\citep{hubotter2025sdpo} conditions on rich feedback for dense credit assignment. SDFT~\citep{shenfeld2025sdft} shows that on-policy distillation dramatically reduces forgetting compared to standard SFT, interpreting it as inverse RL. PACED~\citep{xu2026paceddistillationselfdistillationfrontier} studies competence-aware self-distillation via pass-rate weighting. OPCD~\citep{ye2025opcd} distills system-prompt behaviors into weights. We contribute a new application: using a \emph{conciseness instruction} as the privileged context, achieving compression without any ground-truth supervision.

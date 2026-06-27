@@ -1,0 +1,35 @@
+\section{An Interpretive Framework}
+\label{sec:theory_summary}
+% ============================================================
+
+The primary contributions of this paper are methodological and empirical. In this section we complement them with an interpretive framework that makes the mechanisms behind \method more transparent. We keep only the main takeaways here and defer all definitions and proofs to Appendix~\ref{sec:theory_main}. The framework serves four purposes: it identifies the training loss as a sequence-level reverse KL, interprets this KL as an implicit conciseness reward, explains why compression can preserve accuracy and avoid forgetting, and clarifies why shorter traces can sometimes improve accuracy. None of these results require novel proof techniques; their value lies in connecting \method's design choices to well-understood information-theoretic quantities and in guiding practitioner intuition.
+
+By the autoregressive chain rule, the per-token objective in Eq.~\ref{eq:loss} is exactly the sequence-level divergence $D_\KL(\pi_\theta(\cdot \mid x) \| \pi_{\bar{\theta}}(\cdot \mid x, c))$ (Lemma~\ref{lem:chain_rule}). This lets us analyze \method as matching the student's full rollout distribution to that of the concise teacher on the student's own trajectories.
+
+\paragraph{Implicit reward.}
+The \method objective (Eq.~\ref{eq:loss}) is equivalent to maximizing the expected implicit reward
+\begin{equation}
+\label{eq:implicit_reward}
+    r(y_t, x) = \log \pi_{\bar{\theta}}(y_t \mid x, c, y_{<t}) - \log \pi_\theta(y_t \mid x, y_{<t}).
+\end{equation}
+This reward is positive on tokens the concise teacher prefers and negative on tokens the student overproduces. In effect, \method suppresses unnecessary reasoning without introducing an explicit length penalty or a correctness verifier.
+
+\paragraph{Accuracy preservation (Proposition~\ref{thm:accuracy}).}
+If training converges to loss $\epsilon_\KL$ and the concise teacher preserves accuracy to within $\epsilon_T$ of the base model, the student satisfies
+\begin{equation}
+\mathrm{Acc}(\pi_{\theta^*}) \geq \mathrm{Acc}(\pi_{\bar{\theta}}) - \epsilon_T - \sqrt{\epsilon_\KL / 2}.
+\end{equation}
+The bound cleanly separates teacher quality from distillation gap. In our setting, the concise teacher is often more accurate than the base model, so compression can improve accuracy rather than merely preserve it.
+
+\paragraph{Difficulty-adaptive compression (Proposition~\ref{prop:difficulty}).}
+The compression signal is non-increasing in problem difficulty: easy problems receive stronger pressure to shorten reasoning, while hard problems receive weaker pressure because a larger fraction of their tokens are essential. This formalizes the empirical pattern that \method compresses MATH-500 much more aggressively than AIME without any explicit difficulty estimator.
+
+\paragraph{Bounded forgetting (Proposition~\ref{prop:forgetting}).}
+Divergence from the base model is bounded by
+\begin{equation}
+\EE_x\big[d_\mathrm{TV}(\pi_{\theta^*}(\cdot \mid x),\, \pi_{\theta_0}(\cdot \mid x))\big] \leq \sqrt{\epsilon_\KL / 2} + \EE_x[\gamma(x)],
+\end{equation}
+where $\gamma(x)$ is the conciseness gap, i.e., the total variation between the base model's outputs with and without the conciseness instruction. For hard problems, the instruction changes the base model very little, so $\gamma(x)$ is small and forgetting is correspondingly limited.
+
+\paragraph{Compression reduces compounding error (Proposition~\ref{prop:compounding}).}
+Under a model where each token independently introduces a reasoning error with probability $p_\mathrm{err}$, compressing from $L$ to $\alpha L$ tokens yields an accuracy ratio $(1 - p_\mathrm{err})^{-(1-\alpha)L}$, which grows exponentially in the number of removed tokens. This gives a simple explanation for the empirical ``less is more'' effect: when long chains contain redundant or fragile steps, removing tokens can reduce the chance that the model talks itself into an error.

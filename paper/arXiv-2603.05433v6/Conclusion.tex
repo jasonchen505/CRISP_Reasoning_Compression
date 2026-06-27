@@ -1,0 +1,9 @@
+\section{Conclusion}
+\label{sec:conclusion}
+% ============================================================
+
+\method shows that much of what reasoning models produce is not deliberation but \emph{noise}---and noise compounds. Every unnecessary token is a chance to wander off course, to second-guess a correct answer, to introduce an error that propagates forward. By teaching models to skip the noise, we do not sacrifice depth; we \emph{recover} it.
+
+Two takeaways stand out. First, verbosity is not caution---it can be a source of compounding error. Second, models already possess a latent ability to be concise; on-policy self-distillation can make this behavior the default without sacrificing entropy or general capabilities.
+
+Finally, \method's supervision is purely behavioral: a conciseness instruction and the model's own rollouts. This suggests a path to compressing reasoning in domains where ground-truth answers or reliable verifiers are unavailable, as long as the model can follow the desired instruction.
